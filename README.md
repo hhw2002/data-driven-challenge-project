@@ -47,22 +47,22 @@ For each node:
 - **Gap** = physical margin minus what is open, with REE's stated reason: tender (concurso), zone reserved for a tender, Just Transition node, no connection bay, or bay capacity cap.
 - **Connection bays** for generation/storage, existing and planned, towards the transmission and distribution grids.
 
-Each node gets the category that matches a developer's options, checked in this order: physical limit first, then open now, then tender, then bay.
+Categories are numbered by how feasible a new connection is, most feasible first. They are assigned in a different order: physical limit first, then open now, then tender, then bay.
 
 | Category | Sub-category | Meaning | Mainland | Catalunya |
 |---|---|---|---|---|
 | 0 open now | 0a | open directly on the transmission grid | 23 | 4 |
 | 0 open now | 0b | open only through the distribution grid | 63 | 22 |
-| 1 physical limit | 1 | physical limit | 186 | 16 |
-| 2 tender reserved | 2+3 | tender reserved, and no usable bay | 63 | 12 |
-| 2 tender reserved | 2a | tender (concurso) | 320 | 42 |
-| 2 tender reserved | 2b | Just Transition node (NTJ) | 12 | 0 |
-| 2 tender reserved | 2c | zone reserved for a tender | 34 | 6 |
-| 3 no connection bay | 3a | no connection bay at all | 49 | 14 |
-| 3 no connection bay | 3b | bay capacity cap reached | 8 | 1 |
+| 1 tender reserved | 1a | tender (concurso) | 320 | 42 |
+| 1 tender reserved | 1b | Just Transition node (NTJ) | 12 | 0 |
+| 1 tender reserved | 1c | zone reserved for a tender | 34 | 6 |
+| 1 tender reserved | 1+2 | tender reserved, and no usable bay | 63 | 12 |
+| 2 no connection bay | 2a | no connection bay at all | 49 | 14 |
+| 2 no connection bay | 2b | bay capacity cap reached | 8 | 1 |
+| 3 physical limit | 3 | physical limit | 186 | 16 |
 | 4 reason not stated | 4 | reason not stated | 1 | 0 |
 
-Strategy reading: a **physical limit** means no short-term prospect; **tender reserved** means waiting for the tender and preparing for it; **no connection bay** means a new or bigger bay could be negotiated with REE. Each category is a separate layer, so the layer list in the top-right corner works as a filter. Hover a node for its numbers; click it for REE's reason in Spanish. The EN / ES button in the top-left switches all map text between English and Spanish (add `#es` to the link to open it in Spanish).
+Strategy reading: **tender reserved** means waiting for the tender and preparing for it; **no connection bay** means a new or bigger bay could be negotiated with REE; a **physical limit** means no short-term prospect. Each category is a separate layer, so the layer list in the top-right corner works as a filter. Hover a node for its numbers; click it for REE's reason (translated in the English version, REE's own Spanish in the Spanish one). The EN / ES button in the top-left switches all map text between English and Spanish (add `#es` to the link to open it in Spanish).
 
 The Catalunya BESS heat map is built (`scripts/build_heatmap.py`) but hidden from the map for now (`SHOW_HEATMAP` in `scripts/plot_capacity_map.py`), until its geographic inputs for the rest of Spain are chosen.
 

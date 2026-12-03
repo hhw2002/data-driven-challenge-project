@@ -45,28 +45,26 @@ HEATMAP_OVERLAYS = {
     "overlay_not_modelled.png": ("Heat map: not modelled (> 10 km from a substation)", True),
 }
 
-# strategy category -> (English label, Spanish label, colour)
+# category -> (English label, Spanish label, colour), in order of how feasible a
+# new connection is; this is also the order of the legend and the layer list
 CATEGORIES = {
     "0 open now": ("Open now", "Disponible ahora", "#1a9e77"),
-    "1 physical limit": ("Physical limit: no short-term prospect",
-                         "Límite físico: sin perspectiva a corto plazo", "#8a8a86"),
-    "2 tender reserved": ("Tender reserved: prepare for the tender",
-                          "Reservado para concurso: preparar el concurso", "#e6a100"),
-    "3 no connection bay": ("No connection bay: negotiate a bay with REE",
-                            "Sin posición de conexión: negociar una posición con REE", "#3a6fd8"),
+    "1 tender reserved": ("Tender reserved", "Reservado para concurso", "#e6a100"),
+    "2 no connection bay": ("No connection bay", "Sin posición de conexión", "#3a6fd8"),
+    "3 physical limit": ("Physical limit", "Límite físico", "#8a8a86"),
     "4 reason not stated": ("Gap, reason not stated", "Diferencia sin motivo indicado", "#c94f9a"),
 }
 # Spanish wording follows REE's own terms where it has one
 SUBCATEGORY_ES = {
     "0a": "disponible directamente en la red de transporte",
     "0b": "disponible solo a través de la red de distribución",
-    "1": "límite físico",
-    "2a": "concurso",
-    "2b": "nudo de Transición Justa (NTJ)",
-    "2c": "margen zonal reservado para concurso",
-    "2+3": "reservado para concurso y sin posición utilizable",
-    "3a": "sin posibilidad de conexión",
-    "3b": "limitación de capacidad por posición",
+    "1a": "concurso",
+    "1b": "nudo de Transición Justa (NTJ)",
+    "1c": "margen zonal reservado para concurso",
+    "1+2": "reservado para concurso y sin posición utilizable",
+    "2a": "sin posibilidad de conexión",
+    "2b": "limitación de capacidad por posición",
+    "3": "límite físico",
     "4": "motivo no indicado",
 }
 GAP_REASON_ES = {
@@ -76,6 +74,16 @@ GAP_REASON_ES = {
     "no connection bay": "sin posibilidad de conexión",
     "bay capacity cap reached": "limitación de capacidad por posición",
     "not stated": "no indicado",
+}
+# REE's reason phrases in English, for the click popup
+REASON_PHRASES_EN = {
+    "Concurso por resolución SEE.": "Tender by resolution of the Secretary of State for Energy (SEE).",
+    "Margen zonal reservado concurso por resolución SEE/posible concurso/NTJ.":
+        "Zonal margin reserved for an SEE tender / possible tender / Just Transition node.",
+    "Sin posibilidad de conexión.": "No possibility of connection.",
+    "Limitación de capacidad por posición": "Capacity limit per bay",
+    "Nudo de Transición Justa.": "Just Transition node.",
+    "Posible concurso.": "Possible tender.",
 }
 CRITERIA_LABELS = {
     "wscr": ("short-circuit (WSCR)", "potencia de cortocircuito (WSCR)"),
@@ -116,9 +124,15 @@ def _swatch(color: str) -> str:
 
 
 def _mw(value) -> str:
-    """MW with the thousands separator of each language (1,092 / 1.092)."""
-    en = f"{value:,.0f}"
-    return f'{tr(en, en.replace(",", "."))} MW'
+    return f"{value:,.0f} MW"
+
+
+def reason_en(reason: str) -> str:
+    """REE's Spanish reason text, phrase by phrase in English."""
+    out = reason
+    for es, en in REASON_PHRASES_EN.items():
+        out = out.replace(es, en)
+    return out
 
 
 def node_tooltip(r: pd.Series) -> str:
@@ -163,6 +177,15 @@ def node_tooltip(r: pd.Series) -> str:
     )
 
 
+def node_popup(r: pd.Series) -> str:
+    """Click text: REE's reason for the gap, in English or in REE's own Spanish."""
+    if isinstance(r["reason_ree"], str) and r["reason_ree"]:
+        reason = tr(html.escape(reason_en(r["reason_ree"])), html.escape(r["reason_ree"]))
+    else:
+        reason = tr("(none given)", "(ninguno)")
+    return f'<b>{html.escape(r["nudo"])}</b><br>{tr("REE reason", "Motivo según REE")}: {reason}'
+
+
 def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
     nodes = pd.read_csv(NODES_PATH)
     for cat, (label_en, label_es, colour) in CATEGORIES.items():
@@ -178,10 +201,7 @@ def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
                 fill_color=colour,
                 fill_opacity=0.95,
                 tooltip=folium.Tooltip(node_tooltip(r), max_width=420),
-                popup=folium.Popup(
-                    f'<b>{html.escape(r["nudo"])}</b><br>{tr("REE reason (Spanish)", "Motivo según REE")}: '
-                    f'{html.escape(r["reason_ree"]) if isinstance(r["reason_ree"], str) else tr("(none)", "(ninguno)")}',
-                    max_width=320),
+                popup=folium.Popup(node_popup(r), max_width=320),
             ).add_to(layer)
         layer.add_to(m)
     return nodes
@@ -199,12 +219,6 @@ def _nodes_legend_html(nodes: pd.DataFrame) -> str:
         "box-shadow:0 1px 4px rgba(0,0,0,0.3);font:13px/1.3 'Open Sans',Arial,sans-serif;"
         'max-width:300px;">'
         f'<b>{tr("REE transmission nodes, mainland Spain", "Nudos de la red de transporte de REE, España peninsular")}</b>'
-        '<div style="color:#6b6b68;">'
-        + tr("Battery developer&#39;s situation · number of nodes. Larger dots are 400 kV. "
-             "Hover a node for its margins.",
-             "Situación para un promotor de baterías · número de nudos. Los puntos grandes son de 400 kV. "
-             "Pase el cursor sobre un nudo para ver sus márgenes.")
-        + "</div>"
         f"{rows}</div>"
     )
 

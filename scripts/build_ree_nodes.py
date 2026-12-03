@@ -11,18 +11,20 @@ stand-alone battery (storage, MPE = power-electronics module):
   directly on the transmission grid (RdT) and through the distribution grid (RdD).
 - the gap between the two, and REE's stated reason for it.
 
-Each node then gets a strategy category (colour on the map) and a sub-category
-(shown on hover). Categories 1-3 follow the developer-strategy split chosen for the
-project; 0 and 4 cover the nodes that fit none of them. Checked in this order:
-- "1 physical limit": physical margin is 0. No short-term prospect.
+Each node then gets a category (colour on the map) and a sub-category (shown on
+hover). Categories are numbered by how feasible a new connection is, most
+feasible first:
 - "0 open now": administrative capacity > 0 and no blocking reason.
     0a directly on the transmission grid; 0b only through the distribution grid.
-- "2 tender reserved": capacity held for a tender. Prepare for it.
-    2a tender (concurso); 2b Just Transition node (NTJ); 2c zone reserved for a
-    tender; 2+3 tender reserved and also no usable bay.
-- "3 no connection bay": a new or bigger bay could be negotiated with REE.
-    3a no bay at all (sin posibilidad de conexión); 3b bay capacity cap reached.
+- "1 tender reserved": capacity held for a tender. Prepare for it.
+    1a tender (concurso); 1b Just Transition node (NTJ); 1c zone reserved for a
+    tender; 1+2 tender reserved and also no usable bay.
+- "2 no connection bay": a new or bigger bay could be negotiated with REE.
+    2a no bay at all (sin posibilidad de conexión); 2b bay capacity cap reached.
+- "3 physical limit": physical margin is 0. No short-term prospect.
 - "4 reason not stated": physical margin > 0, nothing open, no reason given.
+The checks run in a different order from the numbering: physical limit first,
+then open now, then tender, then bay, then reason not stated.
 
 The connection bays for generation/storage at each node ("POSICIONES DE GEN/ALM",
 existing E and planned P, towards the transmission and distribution grid) are
@@ -86,21 +88,21 @@ REASON_LABELS = {
 }
 
 CAT_OPEN = "0 open now"
-CAT_PHYSICAL = "1 physical limit"
-CAT_TENDER = "2 tender reserved"
-CAT_BAY = "3 no connection bay"
+CAT_TENDER = "1 tender reserved"
+CAT_BAY = "2 no connection bay"
+CAT_PHYSICAL = "3 physical limit"
 CAT_UNSTATED = "4 reason not stated"
 
 SUBCATEGORIES = {
     "0a": (CAT_OPEN, "open directly on the transmission grid"),
     "0b": (CAT_OPEN, "open only through the distribution grid"),
-    "1": (CAT_PHYSICAL, "physical limit"),
-    "2a": (CAT_TENDER, "tender (concurso)"),
-    "2b": (CAT_TENDER, "Just Transition node (NTJ)"),
-    "2c": (CAT_TENDER, "zone reserved for a tender"),
-    "2+3": (CAT_TENDER, "tender reserved, and no usable bay"),
-    "3a": (CAT_BAY, "no connection bay at all"),
-    "3b": (CAT_BAY, "bay capacity cap reached"),
+    "1a": (CAT_TENDER, "tender (concurso)"),
+    "1b": (CAT_TENDER, "Just Transition node (NTJ)"),
+    "1c": (CAT_TENDER, "zone reserved for a tender"),
+    "1+2": (CAT_TENDER, "tender reserved, and no usable bay"),
+    "2a": (CAT_BAY, "no connection bay at all"),
+    "2b": (CAT_BAY, "bay capacity cap reached"),
+    "3": (CAT_PHYSICAL, "physical limit"),
     "4": (CAT_UNSTATED, "reason not stated"),
 }
 
@@ -115,17 +117,17 @@ def load_cnmc_points() -> pd.DataFrame:
 
 def subcategory(row) -> str:
     if row["physical_margin_mw"] <= 0:
-        return "1"
+        return "3"
     tender = row["tender"] or row["zone_reserved"] or row["just_transition"]
     bay = row["no_bay"] or row["bay_capacity_cap"]
     if row["admin_max_mw"] > 0 and not (tender or bay):
         return "0a" if row["admin_rdt_mw"] > 0 else "0b"
     if tender and bay:
-        return "2+3"
+        return "1+2"
     if tender:
-        return "2a" if row["tender"] else ("2b" if row["just_transition"] else "2c")
+        return "1a" if row["tender"] else ("1b" if row["just_transition"] else "1c")
     if bay:
-        return "3a" if row["no_bay"] else "3b"
+        return "2a" if row["no_bay"] else "2b"
     return "4"
 
 
