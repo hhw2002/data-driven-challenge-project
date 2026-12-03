@@ -3,8 +3,9 @@
 For each region (currently catalunya only), reads:
 - data/gis/clean/boundary_<region>.geojson
 - data/grid/clean/demanda_<region>.csv
-and writes an interactive HTML map to docs/map_<region>.html, plus a
-docs/index.html landing page linking to each map. docs/ is the folder
+and writes the interactive map to docs/index.html, so the published site
+opens straight on the map, framed on the whole of Spain. docs/map_<region>.html
+is kept as a redirect to it so older links still work. docs/ is the folder
 GitHub Pages publishes.
 
 Substations are coloured by capacity class: one class for 0 MW, then the
@@ -31,6 +32,8 @@ CLEAN_DIR = PROJECT_DIR / "data" / "grid" / "clean"
 GIS_CLEAN_DIR = PROJECT_DIR / "data" / "gis" / "clean"
 HEATMAP_DIR = GIS_CLEAN_DIR / "heatmap"
 DOCS_DIR = PROJECT_DIR / "docs"
+# initial view: mainland Spain and the Balearic Islands, (south, west), (north, east)
+SPAIN_BOUNDS = [[35.8, -9.6], [43.9, 4.5]]
 HEATMAP_OVERLAYS = {
     "overlay_probability.png": ("BESS heat map: opportunity probability", True),
     "overlay_exclusions.png": ("Heat map: protected / flood / urban", True),
@@ -188,7 +191,8 @@ def build_map(region_key: str, thresholds: tuple[float, float, float]) -> Path:
     stations = load_stations(region_key)
     stations["class_idx"], classes = capacity_classes(stations["capacidad_mw"], thresholds)
 
-    m = folium.Map(location=[stations["lat"].mean(), stations["lon"].mean()], zoom_start=8)
+    m = folium.Map(location=[40.2, -3.5], zoom_start=6)
+    m.fit_bounds(SPAIN_BOUNDS)
 
     folium.GeoJson(
         str(boundary_path),
@@ -231,26 +235,22 @@ def build_map(region_key: str, thresholds: tuple[float, float, float]) -> Path:
     for cls in classes:
         print(f"  {cls['label']:<22} {cls['count']:>4} substations")
 
-    out_path = DOCS_DIR / f"map_{region_key}.html"
+    out_path = DOCS_DIR / "index.html"
     m.save(str(out_path))
     return out_path
 
 
-def build_index(map_paths: list[Path]) -> Path:
-    links = "\n".join(
-        f'    <li><a href="{p.name}">{p.stem.removeprefix("map_").title()}</a></li>'
-        for p in map_paths
-    )
-    out_path = DOCS_DIR / "index.html"
+def write_redirect(old_name: str, target: str = "index.html") -> Path:
+    """Replace an old map page with a redirect, so links to it keep working."""
+    out_path = DOCS_DIR / old_name
     out_path.write_text(
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n  <meta charset="utf-8">\n'
-        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f'  <meta http-equiv="refresh" content="0; url={target}">\n'
+        f'  <link rel="canonical" href="{target}">\n'
         "  <title>Data Driven Challenge Project</title>\n</head>\n<body>\n"
-        "  <h1>Data Driven Challenge Project</h1>\n"
-        "  <p>Available firm demand capacity per e-distribución substation, "
-        "coloured by capacity class, with a BESS opportunity heat map underneath.</p>\n"
-        f"  <ul>\n{links}\n  </ul>\n</body>\n</html>\n",
+        f'  <p>The map has moved to <a href="{target}">{target}</a>.</p>\n'
+        "</body>\n</html>\n",
         encoding="utf-8",
     )
     return out_path
@@ -259,12 +259,10 @@ def build_index(map_paths: list[Path]) -> Path:
 def main() -> None:
     DOCS_DIR.mkdir(exist_ok=True)
     thresholds = quartile_thresholds(load_stations(THRESHOLD_REGION)["capacidad_mw"])
-    map_paths = []
     for region_key in REGIONS:
         out_path = build_map(region_key, thresholds)
-        map_paths.append(out_path)
         print(f"{region_key} -> {out_path}")
-    print(f"index -> {build_index(map_paths)}")
+        print(f"redirect -> {write_redirect(f'map_{region_key}.html')}")
 
 
 if __name__ == "__main__":

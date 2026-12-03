@@ -30,7 +30,7 @@ pip install -r requirements.txt
 python scripts/plot_capacity_map.py
 ```
 
-This rebuilds the maps in `docs/` from the cleaned data in the repo. Open `docs/index.html` in a browser to view them; an internet connection is needed because the base map loads online.
+This rebuilds the map in `docs/` from the cleaned data in the repo. Open `docs/index.html` in a browser to view it; an internet connection is needed because the base map loads online. The map opens on the whole of Spain; the data itself covers Catalunya only.
 
 ## Update the live maps
 
