@@ -11,11 +11,14 @@ physical margin (smallest of REE's short-circuit, static and dynamic criteria), 
 capacity REE actually opens to storage requests, the gap and REE's reason for it,
 and its connection bays. Clicking shows REE's reason in Spanish.
 
-If scripts/build_heatmap.py has been run, the map also gets the BESS heat-map layers
-from data/gis/clean/heatmap/ (Catalunya only): the opportunity probability,
-exclusions, the not-modelled area, 220/400 kV lines, battery projects and the top 20
-candidate zones. The overlay images are embedded in the HTML, so the published page
-needs no extra files.
+All map text exists in English and Spanish: every label is written twice, as
+<span class="lang-en"> and <span class="lang-es">, and the EN/ES button only switches
+which one is visible (#es in the URL opens the Spanish version). Numbers and layout
+are the same in both.
+
+The BESS heat-map layers (data/gis/clean/heatmap/, Catalunya only) are hidden for now
+(SHOW_HEATMAP = False) until national geographic inputs are chosen; the code to draw
+them is kept.
 """
 import html
 import json
@@ -34,21 +37,74 @@ NODES_PATH = CLEAN_DIR / "ree_nudos_peninsula.csv"
 HEATMAP_BOUNDARY = GIS_CLEAN_DIR / "boundary_catalunya.geojson"
 # initial view: mainland Spain, (south, west), (north, east)
 SPAIN_BOUNDS = [[35.8, -9.6], [43.9, 3.5]]
+# heat map stays off the map until its national inputs are chosen
+SHOW_HEATMAP = False
 HEATMAP_OVERLAYS = {
     "overlay_probability.png": ("BESS heat map (Catalunya): opportunity probability", True),
     "overlay_exclusions.png": ("Heat map: protected / flood / urban", True),
     "overlay_not_modelled.png": ("Heat map: not modelled (> 10 km from a substation)", True),
 }
 
-# strategy category -> (map label, colour)
+# strategy category -> (English label, Spanish label, colour)
 CATEGORIES = {
-    "0 open now": ("Open now", "#1a9e77"),
-    "1 physical limit": ("Physical limit: no short-term prospect", "#8a8a86"),
-    "2 tender reserved": ("Tender reserved: prepare for the tender", "#e6a100"),
-    "3 no connection bay": ("No connection bay: negotiate a bay with REE", "#3a6fd8"),
-    "4 reason not stated": ("Gap, reason not stated", "#c94f9a"),
+    "0 open now": ("Open now", "Disponible ahora", "#1a9e77"),
+    "1 physical limit": ("Physical limit: no short-term prospect",
+                         "Límite físico: sin perspectiva a corto plazo", "#8a8a86"),
+    "2 tender reserved": ("Tender reserved: prepare for the tender",
+                          "Reservado para concurso: preparar el concurso", "#e6a100"),
+    "3 no connection bay": ("No connection bay: negotiate a bay with REE",
+                            "Sin posición de conexión: negociar una posición con REE", "#3a6fd8"),
+    "4 reason not stated": ("Gap, reason not stated", "Diferencia sin motivo indicado", "#c94f9a"),
 }
-CRITERIA_LABELS = {"wscr": "short-circuit (WSCR)", "static": "static", "dynamic": "dynamic"}
+# Spanish wording follows REE's own terms where it has one
+SUBCATEGORY_ES = {
+    "0a": "disponible directamente en la red de transporte",
+    "0b": "disponible solo a través de la red de distribución",
+    "1": "límite físico",
+    "2a": "concurso",
+    "2b": "nudo de Transición Justa (NTJ)",
+    "2c": "margen zonal reservado para concurso",
+    "2+3": "reservado para concurso y sin posición utilizable",
+    "3a": "sin posibilidad de conexión",
+    "3b": "limitación de capacidad por posición",
+    "4": "motivo no indicado",
+}
+GAP_REASON_ES = {
+    "tender (concurso)": "concurso",
+    "zone reserved for a tender": "margen zonal reservado para concurso",
+    "Just Transition node (NTJ)": "nudo de Transición Justa (NTJ)",
+    "no connection bay": "sin posibilidad de conexión",
+    "bay capacity cap reached": "limitación de capacidad por posición",
+    "not stated": "no indicado",
+}
+CRITERIA_LABELS = {
+    "wscr": ("short-circuit (WSCR)", "potencia de cortocircuito (WSCR)"),
+    "static": ("static", "estático"),
+    "dynamic": ("dynamic", "dinámico"),
+}
+LANG_CSS = (
+    "<style>.lang-es{display:none}body.show-es .lang-es{display:inline}"
+    "body.show-es .lang-en{display:none}"
+    ".lang-btn{position:fixed;top:10px;left:56px;z-index:1000;display:flex;"
+    "box-shadow:0 1px 4px rgba(0,0,0,0.3);border-radius:6px;overflow:hidden;"
+    "font:bold 13px 'Open Sans',Arial,sans-serif}"
+    ".lang-btn button{border:0;padding:6px 12px;background:#ffffff;color:#1f1f1e;cursor:pointer}"
+    ".lang-btn button.on{background:#1f1f1e;color:#ffffff}</style>"
+)
+LANG_SWITCH = (
+    '<div class="lang-btn"><button id="btn-en" class="on" onclick="setLang(\'en\')">EN</button>'
+    '<button id="btn-es" onclick="setLang(\'es\')">ES</button></div>'
+    "<script>function setLang(l){document.body.classList.toggle('show-es',l==='es');"
+    "document.getElementById('btn-en').classList.toggle('on',l==='en');"
+    "document.getElementById('btn-es').classList.toggle('on',l==='es');"
+    "history.replaceState(null,'',l==='es'?'#es':'#');}"
+    "document.addEventListener('DOMContentLoaded',function(){if(location.hash==='#es'){setLang('es');}});</script>"
+)
+
+
+def tr(en: str, es: str) -> str:
+    """The same text in both languages; CSS shows the one that is selected."""
+    return f'<span class="lang-en">{en}</span><span class="lang-es">{es}</span>'
 
 
 def _swatch(color: str) -> str:
@@ -60,41 +116,58 @@ def _swatch(color: str) -> str:
 
 
 def _mw(value) -> str:
-    return f"{value:,.0f} MW"
+    """MW with the thousands separator of each language (1,092 / 1.092)."""
+    en = f"{value:,.0f}"
+    return f'{tr(en, en.replace(",", "."))} MW'
 
 
 def node_tooltip(r: pd.Series) -> str:
     """Hover text: physical margin, administrative capacity, gap and reason, bays."""
-    binding = " + ".join(CRITERIA_LABELS[c] for c in r["binding_criteria"].split(" + "))
-    ree_note = ("" if r["physical_matches_ree_total"]
-                else f'<br><i>REE&#39;s own total margin: {_mw(r["ree_total_margin_mw"])}</i>')
-    gap = (f'<b>Gap:</b> {_mw(r["gap_mw"])} · {html.escape(r["gap_reasons"])}' if r["gap_mw"] > 0
-           else "<b>Gap:</b> none")
-    borrowed = (f'<br><i>Location of {html.escape(r["coordenadas_prestadas_de"])}</i>'
+    crits = r["binding_criteria"].split(" + ")
+    binding = tr(" + ".join(CRITERIA_LABELS[c][0] for c in crits), " + ".join(CRITERIA_LABELS[c][1] for c in crits))
+    ree_note = ("" if r["physical_matches_ree_total"] else
+                f'<br><i>{tr("REE&#39;s own total margin", "Margen total según REE")}: '
+                f'{_mw(r["ree_total_margin_mw"])}</i>')
+    if r["gap_mw"] > 0:
+        reasons = r["gap_reasons"].split("; ")
+        gap = (f'<b>{tr("Gap", "Diferencia")}:</b> {_mw(r["gap_mw"])} · '
+               + tr(html.escape("; ".join(reasons)), html.escape("; ".join(GAP_REASON_ES[x] for x in reasons))))
+    else:
+        gap = f'<b>{tr("Gap", "Diferencia")}:</b> {tr("none", "ninguna")}'
+    borrowed = (f'<br><i>{tr("Location of", "Ubicación de")} {html.escape(r["coordenadas_prestadas_de"])}</i>'
                 if isinstance(r["coordenadas_prestadas_de"], str) and r["coordenadas_prestadas_de"] else "")
+    cat_en, cat_es, _ = CATEGORIES[r["categoria"]]
+    cap_note = tr(" · bay capacity cap reached", " · limitación de capacidad por posición") if r["position_limit_flag"] else ""
     return (
         f'<b>{html.escape(r["nudo"])}</b> · {r["tension_kv"]} kV<br>'
         f'{html.escape(str(r["municipio"]))}, {html.escape(r["comunidad_autonoma"])}{borrowed}<br>'
-        f'<b>{CATEGORIES[r["categoria"]][0]}</b> · {r["subcategoria"]} {html.escape(r["subcategoria_texto"])}'
+        f'<b>{tr(cat_en, cat_es)}</b> · {r["subcategoria"]} '
+        f'{tr(html.escape(r["subcategoria_texto"]), SUBCATEGORY_ES[r["subcategoria"]])}'
         '<hr style="margin:4px 0">'
-        f'<b>Largest physical margin:</b> {_mw(r["physical_margin_mw"])} (limited by {binding}){ree_note}<br>'
-        f'&nbsp;&nbsp;short-circuit {_mw(r["margin_wscr_mw"])} · static {_mw(r["margin_static_mw"])} · '
-        f'dynamic {_mw(r["margin_dynamic_mw"])}<br>'
-        f'<b>Open to requests:</b> {_mw(r["admin_rdt_mw"])} on transmission · '
-        f'{_mw(r["admin_rdd_mw"])} via distribution<br>'
+        f'<b>{tr("Largest physical margin", "Mayor margen físico")}:</b> {_mw(r["physical_margin_mw"])} '
+        f'({tr("limited by", "limitado por")} {binding}){ree_note}<br>'
+        f'&nbsp;&nbsp;{tr("short-circuit", "cortocircuito")} {_mw(r["margin_wscr_mw"])} · '
+        f'{tr("static", "estático")} {_mw(r["margin_static_mw"])} · '
+        f'{tr("dynamic", "dinámico")} {_mw(r["margin_dynamic_mw"])}<br>'
+        f'<b>{tr("Open to requests", "Disponible para solicitudes")}:</b> {_mw(r["admin_rdt_mw"])} '
+        f'{tr("on transmission", "en transporte")} · {_mw(r["admin_rdd_mw"])} '
+        f'{tr("via distribution", "vía distribución")}<br>'
         f'{gap}<br>'
-        f'<b>Connection bays</b> (existing / planned): transmission {r["bays_transmission_existing"]} / '
-        f'{r["bays_transmission_planned"]} · distribution {r["bays_distribution_existing"]} / '
-        f'{r["bays_distribution_planned"]}' + (" · bay capacity cap reached" if r["position_limit_flag"] else "")
-        + '<br><span style="color:#6b6b68;">Battery storage (MPE), REE September 2026</span>'
+        f'<b>{tr("Connection bays", "Posiciones de conexión")}</b> '
+        f'({tr("existing / planned", "existentes / planificadas")}): '
+        f'{tr("transmission", "transporte")} {r["bays_transmission_existing"]} / {r["bays_transmission_planned"]} · '
+        f'{tr("distribution", "distribución")} {r["bays_distribution_existing"]} / {r["bays_distribution_planned"]}'
+        f'{cap_note}<br><span style="color:#6b6b68;">'
+        f'{tr("Battery storage (MPE), REE September 2026", "Almacenamiento con baterías (MPE), REE septiembre 2026")}'
+        "</span>"
     )
 
 
 def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
     nodes = pd.read_csv(NODES_PATH)
-    for cat, (label, colour) in CATEGORIES.items():
+    for cat, (label_en, label_es, colour) in CATEGORIES.items():
         sub = nodes[nodes["categoria"] == cat]
-        layer = folium.FeatureGroup(name=f"{_swatch(colour)}{label} · {len(sub)}")
+        layer = folium.FeatureGroup(name=f"{_swatch(colour)}{tr(label_en, label_es)} · {len(sub)}")
         for _, r in sub.iterrows():
             folium.CircleMarker(
                 location=[r["lat"], r["lon"]],
@@ -106,8 +179,8 @@ def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
                 fill_opacity=0.95,
                 tooltip=folium.Tooltip(node_tooltip(r), max_width=420),
                 popup=folium.Popup(
-                    f'<b>{html.escape(r["nudo"])}</b><br>REE reason: '
-                    f'{html.escape(r["reason_ree"]) if isinstance(r["reason_ree"], str) else "(none)"}',
+                    f'<b>{html.escape(r["nudo"])}</b><br>{tr("REE reason (Spanish)", "Motivo según REE")}: '
+                    f'{html.escape(r["reason_ree"]) if isinstance(r["reason_ree"], str) else tr("(none)", "(ninguno)")}',
                     max_width=320),
             ).add_to(layer)
         layer.add_to(m)
@@ -116,18 +189,22 @@ def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
 
 def _nodes_legend_html(nodes: pd.DataFrame) -> str:
     rows = "".join(
-        f'<div style="margin-top:4px;">{_swatch(colour)}{label}'
+        f'<div style="margin-top:4px;">{_swatch(colour)}{tr(label_en, label_es)}'
         f'<span style="color:#6b6b68;"> · {int((nodes["categoria"] == cat).sum())}</span></div>'
-        for cat, (label, colour) in CATEGORIES.items()
+        for cat, (label_en, label_es, colour) in CATEGORIES.items()
     )
     return (
         '<div style="position:fixed;bottom:24px;left:12px;z-index:1000;'
         "background:#ffffff;color:#1f1f1e;padding:10px 12px;border-radius:6px;"
         "box-shadow:0 1px 4px rgba(0,0,0,0.3);font:13px/1.3 'Open Sans',Arial,sans-serif;"
         'max-width:300px;">'
-        "<b>REE transmission nodes, mainland Spain</b>"
-        '<div style="color:#6b6b68;">Battery developer\'s situation · number of nodes. '
-        "Larger dots are 400 kV. Hover a node for its margins.</div>"
+        f'<b>{tr("REE transmission nodes, mainland Spain", "Nudos de la red de transporte de REE, España peninsular")}</b>'
+        '<div style="color:#6b6b68;">'
+        + tr("Battery developer&#39;s situation · number of nodes. Larger dots are 400 kV. "
+             "Hover a node for its margins.",
+             "Situación para un promotor de baterías · número de nudos. Los puntos grandes son de 400 kV. "
+             "Pase el cursor sobre un nudo para ver sus márgenes.")
+        + "</div>"
         f"{rows}</div>"
     )
 
@@ -197,18 +274,22 @@ def build_map() -> Path:
     m = folium.Map(location=[40.2, -3.5], zoom_start=6)
     m.fit_bounds(SPAIN_BOUNDS)
 
-    folium.GeoJson(
-        str(HEATMAP_BOUNDARY),
-        name="Catalunya (heat-map area)",
-        style_function=lambda _: {"fillOpacity": 0, "color": "#444444", "weight": 1.5},
-    ).add_to(m)
-
-    # heat-map overlays go in first so the node points draw on top of them
-    heatmap = add_heatmap_layers(m)
+    heatmap = None
+    if SHOW_HEATMAP:
+        folium.GeoJson(
+            str(HEATMAP_BOUNDARY),
+            name="Catalunya (heat-map area)",
+            style_function=lambda _: {"fillOpacity": 0, "color": "#444444", "weight": 1.5},
+        ).add_to(m)
+        # heat-map overlays go in first so the node points draw on top of them
+        heatmap = add_heatmap_layers(m)
     nodes = add_ree_nodes(m)
 
     folium.LayerControl(collapsed=False).add_to(m)
-    m.get_root().html.add_child(folium.Element(_nodes_legend_html(nodes)))
+    root = m.get_root().html
+    root.add_child(folium.Element(LANG_CSS))
+    root.add_child(folium.Element(_nodes_legend_html(nodes)))
+    root.add_child(folium.Element(LANG_SWITCH))
 
     if heatmap:
         print(f"heat-map layers added (spatial-CV AUC {heatmap['auc_spatial_cv']:.2f})")

@@ -62,7 +62,9 @@ Each node gets the category that matches a developer's options, checked in this 
 | 3 no connection bay | 3b | bay capacity cap reached | 8 | 1 |
 | 4 reason not stated | 4 | reason not stated | 1 | 0 |
 
-Strategy reading: a **physical limit** means no short-term prospect; **tender reserved** means waiting for the tender and preparing for it; **no connection bay** means a new or bigger bay could be negotiated with REE. Each category is a separate layer, so the layer list in the top-right corner works as a filter. Hover a node for its numbers; click it for REE's reason in Spanish.
+Strategy reading: a **physical limit** means no short-term prospect; **tender reserved** means waiting for the tender and preparing for it; **no connection bay** means a new or bigger bay could be negotiated with REE. Each category is a separate layer, so the layer list in the top-right corner works as a filter. Hover a node for its numbers; click it for REE's reason in Spanish. The EN / ES button in the top-left switches all map text between English and Spanish (add `#es` to the link to open it in Spanish).
+
+The Catalunya BESS heat map is built (`scripts/build_heatmap.py`) but hidden from the map for now (`SHOW_HEATMAP` in `scripts/plot_capacity_map.py`), until its geographic inputs for the rest of Spain are chosen.
 
 ## Repository layout
 
