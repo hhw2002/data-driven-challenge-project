@@ -10,7 +10,7 @@ Course project for 240295 Data-Driven Challenges for Energy Engineering (UPC, au
 
 ## Status
 
-The project is at an early stage. What exists today: available access capacity per e-distribución substation, cleaned tables that link it to REE's transmission nodes and classify every substation site (see `data/grid/README.md`), and a BESS opportunity heat map that combines grid, renewables, demand and land layers (see `data/gis/README.md`). Both are on the interactive map for Catalunya. The project covers Catalunya only.
+The project is at an early stage. What exists today: a map of every REE transmission node in mainland Spain, classified by what a battery developer can do there (see below); cleaned tables that link Catalunya's distribution substations to REE's nodes and classify every substation site (see `data/grid/README.md`); and a BESS opportunity heat map for Catalunya that combines grid, renewables, demand and land layers (see `data/gis/README.md`).
 
 Not built yet:
 
@@ -36,30 +36,33 @@ This rebuilds the map in `docs/` from the cleaned data in the repo. Open `docs/i
 
 GitHub Pages publishes the `docs/` folder on the `main` branch. Re-run the plot script, commit, and push; the site updates about a minute later.
 
-## How the capacity classes are calculated
+## How the transmission nodes are classified
 
-Each substation is coloured by its available firm demand capacity, in MW. The MW ranges in the map legend are calculated from the data, not chosen by hand:
+The map shows every REE transmission node (220/400 kV) of mainland Spain, 759 in all. The Balearic and Canary Islands, Ceuta and Melilla are separate electricity systems and are left out. Locations come from CNMC's capacity map. Everything below is for a stand-alone battery (REE's storage figures for power-electronics modules, MPE), September 2026; the table is built by `scripts/build_ree_nodes.py`.
 
-1. **Capacity per substation.** The source file has one row per substation and voltage level. The column `Capacidad firme disponible (MW)` is summed over all voltage levels of a substation, so each substation gets one value.
-2. **Zero class.** Substations whose total is exactly 0 MW form their own class, "0 MW (no capacity)".
-3. **Quartiles of the rest.** Among the Catalunya substations with more than 0 MW, the 25th, 50th and 75th percentiles are calculated. These three values split those substations into four classes of roughly equal size, from lowest to highest capacity.
-4. **Rounding.** The three percentile values are rounded to 0.1 MW before the substations are classified, so the ranges in the legend are exactly the ranges used. The upper bound of each range is inclusive.
+For each node:
 
-The ranges change whenever a new data month is loaded.
+- **Largest physical margin** = the smallest unoccupied margin of REE's three criteria: short-circuit power (WSCR), static (storage) and dynamic. It is what the grid could still physically take. On 8 nodes this differs from REE's own total margin; the map shows both.
+- **Open to requests** = the capacity REE actually opens to new storage requests, directly on the transmission grid and through the distribution grid.
+- **Gap** = physical margin minus what is open, with REE's stated reason: tender (concurso), zone reserved for a tender, Just Transition node, no connection bay, or bay capacity cap.
+- **Connection bays** for generation/storage, existing and planned, towards the transmission and distribution grids.
 
-With the September 2026 data:
+Each node gets the category that matches a developer's options, checked in this order: physical limit first, then open now, then tender, then bay.
 
-| Class | MW range | Catalunya substations |
-|---|---|---|
-| No capacity | 0 MW | 183 |
-| Lowest quarter | > 0 – 7.8 MW | 5 |
-| Second quarter | > 7.8 – 20.7 MW | 4 |
-| Third quarter | > 20.7 – 25.9 MW | 4 |
-| Highest quarter | > 25.9 MW | 5 |
+| Category | Sub-category | Meaning | Mainland | Catalunya |
+|---|---|---|---|---|
+| 0 open now | 0a | open directly on the transmission grid | 23 | 4 |
+| 0 open now | 0b | open only through the distribution grid | 63 | 22 |
+| 1 physical limit | 1 | physical limit | 186 | 16 |
+| 2 tender reserved | 2+3 | tender reserved, and no usable bay | 63 | 12 |
+| 2 tender reserved | 2a | tender (concurso) | 320 | 42 |
+| 2 tender reserved | 2b | Just Transition node (NTJ) | 12 | 0 |
+| 2 tender reserved | 2c | zone reserved for a tender | 34 | 6 |
+| 3 no connection bay | 3a | no connection bay at all | 49 | 14 |
+| 3 no connection bay | 3b | bay capacity cap reached | 8 | 1 |
+| 4 reason not stated | 4 | reason not stated | 1 | 0 |
 
-Because most substations have no available capacity, each quarter holds only a few substations. A class says how a substation compares with the Catalunya substations that still have capacity; it does not say what share of that substation's own capacity is free.
-
-Each class is a separate layer, so the layer list in the top-right corner of the map works as a filter: untick a class to hide it.
+Strategy reading: a **physical limit** means no short-term prospect; **tender reserved** means waiting for the tender and preparing for it; **no connection bay** means a new or bigger bay could be negotiated with REE. Each category is a separate layer, so the layer list in the top-right corner works as a filter. Hover a node for its numbers; click it for REE's reason in Spanish.
 
 ## Repository layout
 
@@ -74,7 +77,7 @@ Each class is a separate layer, so the layer list in the top-right corner of the
 
 | Script | What it does | Needs raw data |
 |---|---|---|
-| `plot_capacity_map.py` | Draws the substation maps into `docs/` | No |
+| `plot_capacity_map.py` | Draws the map (REE nodes + heat map) into `docs/` | No |
 | `filter_edistribucion.py` | Filters the e-distribución capacity files to Catalunya and adds lat/lon | Yes |
 | `filter_boundaries.py` | Filters the national province boundaries to Catalunya | Yes |
 | `fetch_erni_reports.py` | Downloads REE's monthly curtailment (ERNI) reports by node and extracts their tables | Downloads it |
@@ -90,6 +93,7 @@ Each class is a separate layer, so the layer list in the top-right corner of the
 | `fetch_gis_layers.py` | Downloads the land and boundary layers for the heat map (ported from the team repo) | Downloads it |
 | `fetch_osm_lines.py` | Downloads 220/400 kV transmission lines from OpenStreetMap | Downloads it |
 | `build_heatmap.py` | Fits the BESS heat map and writes its rasters, weights and map layers | Yes |
+| `build_ree_nodes.py` | Builds the mainland REE node table: physical margin, open capacity, gap reason, bays and strategy category | Yes |
 | `geo_utils.py` | Coordinate conversion helpers used by the other scripts | No |
 
 Only `plot_capacity_map.py` runs straight after cloning. To run the others, download the source files first by following `data/grid/README.md` and `data/gis/README.md`.
@@ -108,6 +112,7 @@ Months are always the month the data describes, not the publication month (see `
 ## Known limitations
 
 - The capacity data is one month (September 2026), not a time series. All three sources publish monthly, so one can be built by downloading again.
-- The substation points still show e-distribución's demand capacity only; REE's transmission capacity and the other distributors are in the cleaned tables but not on the map yet.
+- The map shows transmission nodes only. Distribution substations are in the cleaned tables (Catalunya) but not on the map.
+- The heat map covers Catalunya only; its inputs for the rest of Spain are not collected yet.
 - The heat map learns from where developers have applied, not from where batteries would be most valuable; see the caveats in `data/gis/README.md`.
 - Substation coordinates are assumed to be ETRS89 / UTM zone 30N (EPSG:25830); see `scripts/geo_utils.py`.
