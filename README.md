@@ -16,6 +16,7 @@ Not built yet:
 
 - curtailment (ERNI) as a heat-map feature
 - validation of the heat map against an independent set of projects
+- national scale: in progress. Layers that cover only Catalunya are being replaced with national sources; the first is land cover, ICGC MCSC → IGN SIOSE AR (`scripts/siose_ar.py`, see `data/gis/README.md`)
 
 ## Run it
 
@@ -81,7 +82,8 @@ The Catalunya BESS heat map is built (`scripts/build_heatmap.py`) but hidden fro
 |---|---|---|
 | `plot_capacity_map.py` | Draws the map (REE nodes + heat map) into `docs/` | No |
 | `filter_edistribucion.py` | Filters the e-distribución capacity files to Catalunya and adds lat/lon | Yes |
-| `filter_boundaries.py` | Filters the national province boundaries to Catalunya | Yes |
+| `filter_boundaries.py` | Writes the province outlines: Catalunya's, and all 47 mainland provinces for the map | Yes |
+| `fetch_ign_admin_units.py` | Downloads IGN's national administrative units (country, regions, provinces, municipalities) | Downloads it |
 | `fetch_erni_reports.py` | Downloads REE's monthly curtailment (ERNI) reports by node and extracts their tables | Downloads it |
 | `fetch_ign_boundaries.py` | Downloads official province boundaries from the IGN web service | Downloads it |
 | `extract_btn_energy_gpkg.py` | Extracts power plant and substation shapes from the IGN BTN GeoPackage | Yes |
@@ -107,7 +109,7 @@ Only `plot_capacity_map.py` runs straight after cloning. To run the others, down
 - **CNMC** capacity maps: every network operator's nodes with coordinates, September 2026.
 - **OpenStreetMap** 220/400 kV substations (fallback locations), 220/400 kV lines and major roads.
 - **Generalitat de Catalunya** renewable plants, stand-alone battery projects, protected areas, urban zoning; **ICAEN** municipal electricity demand 2023; **ACA** flood zones; **ICGC** municipalities and land cover 2024.
-- **IGN / CNIG** province boundaries and the BTN energy infrastructure layer.
+- **IGN / CNIG** province boundaries (Catalunya and all mainland provinces) and the BTN energy infrastructure layer.
 
 Months are always the month the data describes, not the publication month (see `data/grid/README.md`). Details, download dates and known limitations are in `data/grid/README.md` and `data/gis/README.md`.
 

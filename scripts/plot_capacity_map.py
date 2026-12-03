@@ -1,7 +1,8 @@
 """Draw the project map: REE transmission nodes of mainland Spain + the BESS heat map.
 
 Writes docs/index.html, so the published site opens straight on the map, framed
-on mainland Spain. docs/map_catalunya.html is kept as a redirect to it so older
+on mainland Spain, with the 47 mainland province boundaries as thin black lines
+(data/gis/clean/boundary_provincias_peninsula.geojson, IGN). docs/map_catalunya.html is kept as a redirect to it so older
 links still work. docs/ is the folder GitHub Pages publishes.
 
 REE nodes (data/grid/clean/ree_nudos_peninsula.csv, from scripts/build_ree_nodes.py)
@@ -35,6 +36,7 @@ HEATMAP_DIR = GIS_CLEAN_DIR / "heatmap"
 DOCS_DIR = PROJECT_DIR / "docs"
 NODES_PATH = CLEAN_DIR / "ree_nudos_peninsula.csv"
 HEATMAP_BOUNDARY = GIS_CLEAN_DIR / "boundary_catalunya.geojson"
+PROVINCES_PATH = GIS_CLEAN_DIR / "boundary_provincias_peninsula.geojson"
 # initial view: mainland Spain, (south, west), (north, east)
 SPAIN_BOUNDS = [[35.8, -9.6], [43.9, 3.5]]
 # heat map stays off the map until its national inputs are chosen
@@ -297,6 +299,13 @@ def build_map() -> Path:
         ).add_to(m)
         # heat-map overlays go in first so the node points draw on top of them
         heatmap = add_heatmap_layers(m)
+    # province outlines under the nodes; not interactive, so hovering a node is unaffected
+    folium.GeoJson(
+        str(PROVINCES_PATH),
+        name=tr("Province boundaries", "Límites provinciales"),
+        style_function=lambda _: {"fillOpacity": 0, "color": "#000000", "weight": 1, "opacity": 0.8},
+        interactive=False,
+    ).add_to(m)
     nodes = add_ree_nodes(m)
 
     folium.LayerControl(collapsed=False).add_to(m)
