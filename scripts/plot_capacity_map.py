@@ -12,16 +12,30 @@ quartiles of the Catalunya substations that do have capacity (see
 quartile_thresholds()). Every region uses those same MW ranges, so any
 added map is directly comparable. Each class is its own map layer, so the
 layer control doubles as a filter.
+
+If scripts/build_heatmap.py has been run, the map also gets the BESS heat-map
+layers from data/gis/clean/heatmap/: the opportunity probability, exclusions,
+the not-modelled area, 220/400 kV lines, battery projects and the top 20
+candidate zones. The overlay images are embedded in the HTML, so the
+published page needs no extra files.
 """
+import json
 from pathlib import Path
 
 import folium
+import matplotlib
 import pandas as pd
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CLEAN_DIR = PROJECT_DIR / "data" / "grid" / "clean"
 GIS_CLEAN_DIR = PROJECT_DIR / "data" / "gis" / "clean"
+HEATMAP_DIR = GIS_CLEAN_DIR / "heatmap"
 DOCS_DIR = PROJECT_DIR / "docs"
+HEATMAP_OVERLAYS = {
+    "overlay_probability.png": ("BESS heat map: opportunity probability", True),
+    "overlay_exclusions.png": ("Heat map: protected / flood / urban", True),
+    "overlay_not_modelled.png": ("Heat map: not modelled (> 10 km from a substation)", True),
+}
 
 REGIONS = ["catalunya"]
 # the region whose quartiles define the MW ranges used on every map
@@ -107,6 +121,67 @@ def _legend_html(classes: list[dict]) -> str:
     )
 
 
+def _heatmap_legend_html(meta: dict) -> str:
+    stops = ", ".join(matplotlib.colors.to_hex(matplotlib.colormaps["viridis"](v)) for v in (0, 0.25, 0.5, 0.75, 1))
+    return (
+        '<div style="position:fixed;bottom:24px;right:12px;z-index:1000;'
+        "background:#ffffff;color:#1f1f1e;padding:10px 12px;border-radius:6px;"
+        "box-shadow:0 1px 4px rgba(0,0,0,0.3);font:13px/1.3 'Open Sans',Arial,sans-serif;"
+        'max-width:270px;">'
+        "<b>BESS heat map</b>"
+        '<div style="color:#6b6b68;">Probability that a battery developer would choose a 500 m pixel, '
+        f"learned from {meta['n_bess_sites']} stand-alone battery projects; fitted within "
+        f"{meta['domain_km']} km of a 220/400 kV substation (spatial-CV AUC {meta['auc_spatial_cv']:.2f}).</div>"
+        f'<div style="margin-top:6px;height:10px;background:linear-gradient(to right,{stops});"></div>'
+        '<div style="display:flex;justify-content:space-between;color:#6b6b68;"><span>0</span><span>1</span></div>'
+        '<div style="margin-top:4px;"><span style="display:inline-block;width:12px;height:12px;'
+        'background:#d91a1a;opacity:.6;margin-right:6px;vertical-align:-1px;"></span>protected / flood / urban</div>'
+        '<div><span style="display:inline-block;width:12px;height:12px;background:#999;opacity:.6;'
+        'margin-right:6px;vertical-align:-1px;"></span>not modelled</div>'
+        "</div>"
+    )
+
+
+def add_heatmap_layers(m: folium.Map) -> dict | None:
+    """Add the heat-map layers if build_heatmap.py has produced them; return its metrics."""
+    meta_path = HEATMAP_DIR / "overlay_bounds.json"
+    if not meta_path.exists():
+        return None
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    for file, (name, show) in HEATMAP_OVERLAYS.items():
+        # a local path is embedded as a data URI
+        folium.raster_layers.ImageOverlay(str(HEATMAP_DIR / file), bounds=meta["bounds"], name=name, show=show).add_to(m)
+
+    folium.GeoJson(
+        str(HEATMAP_DIR / "transmission_lines.geojson"),
+        name="Transmission lines 220/400 kV (OSM)",
+        style_function=lambda f: {"color": "#ffffff", "weight": 2 if f["properties"]["voltage_kv"] == 400 else 1,
+                                  "opacity": 0.8},
+        show=False,
+    ).add_to(m)
+
+    projects = folium.FeatureGroup(name="Battery projects (Generalitat)")
+    for _, r in pd.read_csv(HEATMAP_DIR / "battery_projects.csv").iterrows():
+        folium.CircleMarker([r["lat"], r["lon"]], radius=4, color="#1f1f1e", weight=1, fill=True,
+                            fill_color="#f28e2b", fill_opacity=0.95,
+                            tooltip=f"{r['name']} | {r['mw']} MW | {r['status']}").add_to(projects)
+    projects.add_to(m)
+
+    zones = folium.FeatureGroup(name="Top 20 candidate zones")
+    for rank, r in pd.read_csv(HEATMAP_DIR / "candidate_zones_top20.csv").iterrows():
+        folium.Marker(
+            [r["lat"], r["lon"]],
+            icon=folium.DivIcon(html=(
+                '<div style="font:bold 12px sans-serif;color:#fff;background:#1f1f1e;border-radius:10px;'
+                f'width:20px;height:20px;text-align:center;line-height:20px">{r["rank"]}</div>')),
+            tooltip=(f"#{r['rank']} {r['municipality_name']} | p = {r['probability']:.2f} | nearest REE node "
+                     f"{r['nearest_ree_node']} | {r['dist_substation_km']:.1f} km to substation"),
+        ).add_to(zones)
+    zones.add_to(m)
+    m.get_root().html.add_child(folium.Element(_heatmap_legend_html(meta)))
+    return meta
+
+
 def build_map(region_key: str, thresholds: tuple[float, float, float]) -> Path:
     boundary_path = GIS_CLEAN_DIR / f"boundary_{region_key}.geojson"
 
@@ -120,6 +195,9 @@ def build_map(region_key: str, thresholds: tuple[float, float, float]) -> Path:
         name="Province boundary",
         style_function=lambda _: {"fillOpacity": 0, "color": "#444444", "weight": 2},
     ).add_to(m)
+
+    # heat-map overlays go in first so the substation points draw on top of them
+    heatmap = add_heatmap_layers(m)
 
     # one layer per class, added lowest first so substations with capacity draw on top
     for idx, cls in enumerate(classes):
@@ -147,6 +225,8 @@ def build_map(region_key: str, thresholds: tuple[float, float, float]) -> Path:
     folium.LayerControl(collapsed=False).add_to(m)
     m.get_root().html.add_child(folium.Element(_legend_html(classes)))
 
+    if heatmap:
+        print(f"{region_key}: heat-map layers added (spatial-CV AUC {heatmap['auc_spatial_cv']:.2f})")
     print(f"{region_key} capacity classes:")
     for cls in classes:
         print(f"  {cls['label']:<22} {cls['count']:>4} substations")
@@ -169,7 +249,7 @@ def build_index(map_paths: list[Path]) -> Path:
         "  <title>Data Driven Challenge Project</title>\n</head>\n<body>\n"
         "  <h1>Data Driven Challenge Project</h1>\n"
         "  <p>Available firm demand capacity per e-distribución substation, "
-        "coloured by capacity class.</p>\n"
+        "coloured by capacity class, with a BESS opportunity heat map underneath.</p>\n"
         f"  <ul>\n{links}\n  </ul>\n</body>\n</html>\n",
         encoding="utf-8",
     )

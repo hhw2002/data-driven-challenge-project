@@ -1,0 +1,10 @@
+feature,coef_standardised,ci_low,ci_high,odds_ratio_per_sd,transform,significant_95
+dist_distribution_substation_km,-2.095,-4.069,-0.815,0.12,capped 50 km,True
+access_capacity_nearest_node_mw,1.267,0.821,2.009,3.55,log1p,True
+demand_mwh_10km,1.139,0.646,1.752,3.12,log1p,True
+dist_major_road_km,-0.851,-1.998,-0.036,0.43,capped 50 km,True
+dist_substation_km,-0.796,-1.676,-0.386,0.45,capped 50 km,True
+suitable_land_share_1km,0.68,0.105,1.371,1.97,none,True
+dist_substation_400kv_km,0.621,0.059,1.315,1.86,capped 50 km,True
+renewable_operating_mw_10km,-0.163,-0.842,0.161,0.85,log1p,False
+renewable_pipeline_mw_10km,0.1,-0.336,0.798,1.1,log1p,False
