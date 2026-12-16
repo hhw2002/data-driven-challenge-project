@@ -221,7 +221,10 @@ All values are for a stand-alone battery (storage, MPE):
 | `tender`, `zone_reserved`, `just_transition`, `no_bay`, `bay_capacity_cap` | Reason flags parsed from REE's text |
 | `bays_transmission_existing/planned`, `bays_distribution_existing/planned`, `position_limit_flag` | Generation/storage connection bays (`POSICIONES DE GEN/ALM`) and REE's per-bay capacity flag |
 | `categoria`, `subcategoria`, `subcategoria_texto` | Developer-strategy category; see the main README |
+| `zones_wscr`, `zones_static`, `zones_dynamic` | REE zones the node shares capacity with, per criterion (`; `-separated; a node can be in up to 3 static zones) |
 | `lat`, `lon`, `provincia`, `municipio`, `coordenadas_prestadas_de` | CNMC's point. SAN MIGUEL DE SALINAS (SAN MIGUEL DE SALINAS B) 220 has none and uses the point of SAN MIGUEL DE SALINAS 220, the other half of the same substation |
+
+`ree_zonas_peninsula.csv`, from the same script: the 347 REE zones mainland nodes belong to (15 short-circuit binudos, 264 static, 68 dynamic), from the workbook's `Zonas` sheet — `criterio`, `zona`, `nudos_ree` (REE's member list), `capacidad_zonal_mw`, `margen_zonal_mw` (storage figures for static zones). Each node's margin is already capped at its zones' margins, but nodes in one zone share that margin, so totals over several nodes must not just add node margins up; `scripts/zonal_capacity.py` computes the most a group of nodes could take at once.
 
 ### CNMC capacity-map nodes
 

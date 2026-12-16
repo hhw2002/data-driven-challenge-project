@@ -42,17 +42,21 @@ import pandas as pd
 from branca.element import MacroElement
 from jinja2 import Template
 
+from zonal_capacity import max_simultaneous
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CLEAN_DIR = PROJECT_DIR / "data" / "grid" / "clean"
 GIS_CLEAN_DIR = PROJECT_DIR / "data" / "gis" / "clean"
 HEATMAP_DIR = GIS_CLEAN_DIR / "heatmap"
 DOCS_DIR = PROJECT_DIR / "docs"
 NODES_PATH = CLEAN_DIR / "ree_nudos_peninsula.csv"
+ZONES_PATH = CLEAN_DIR / "ree_zonas_peninsula.csv"
 HEATMAP_BOUNDARY = GIS_CLEAN_DIR / "boundary_catalunya.geojson"
 PROVINCES_PATH = GIS_CLEAN_DIR / "boundary_provincias_peninsula.geojson"
 # initial view: mainland Spain, (south, west), (north, east)
 SPAIN_BOUNDS = [[35.8, -9.6], [43.9, 3.5]]
-# province shading: summed capacity open to storage requests (admin_max_mw), in MW.
+# province shading: capacity the province's nodes open to storage requests (admin_max_mw),
+# in MW, with capacity shared inside REE zones counted once (zonal_capacity.py).
 # One-hue sequential ramp (light -> dark blue); grey for provinces with none open.
 OPEN_CLASSES = [  # (upper bound exclusive, colour, English label, Spanish label)
     (1, "#efefef", "none", "ninguna"),
@@ -227,14 +231,17 @@ def load_nodes_and_provinces() -> tuple[pd.DataFrame, gpd.GeoDataFrame]:
         joined.loc[missing, "codigo_ine"] = near.loc[~near.index.duplicated(), "codigo_ine"]
     nodes["prov_code"] = joined["codigo_ine"].values
 
+    # MW totals: the most the province's nodes could take at once, capacity shared
+    # inside a REE zone counted once (a plain sum would count it at every node)
+    zones = pd.read_csv(ZONES_PATH)
     g = nodes.groupby("prov_code")
     summary = pd.DataFrame({
         "n_nodes": g.size(),
         "n_400kv": g["tension_kv"].apply(lambda s: int((s >= 400).sum())),
-        "open_mw": g["admin_max_mw"].sum(),
-        "physical_mw": g["physical_margin_mw"].sum(),
-        "gap_mw": g["gap_mw"].sum(),
+        "open_mw": g.apply(lambda s: max_simultaneous(s, zones, "admin_max_mw"), include_groups=False),
+        "physical_mw": g.apply(lambda s: max_simultaneous(s, zones, "physical_margin_mw"), include_groups=False),
     })
+    summary["gap_mw"] = (summary["physical_mw"] - summary["open_mw"]).clip(lower=0)
     for cat in CATEGORIES:
         summary[cat] = g["categoria"].apply(lambda s, c=cat: int((s == c).sum()))
     prov = prov.merge(summary, left_on="codigo_ine", right_index=True, how="left").fillna(0)
@@ -258,7 +265,7 @@ def province_summary_html(p) -> str:
         f'<b>{tr("Open to storage requests", "Disponible para almacenamiento")}:</b> {_mw(p["open_mw"])}<br>'
         f'<b>{tr("Largest physical margin", "Mayor margen físico")}:</b> {_mw(p["physical_mw"])}<br>'
         f'<b>{tr("Gap", "Diferencia")}:</b> {_mw(p["gap_mw"])}<br>'
-        f'<span style="color:#6b6b68;">{tr("Sums over the province&#39;s nodes", "Sumas de los nudos de la provincia")}</span>'
+        f'<span style="color:#6b6b68;">{tr("Most the province&#39;s nodes could take at once; capacity shared within a REE zone counted once", "Máximo que los nudos de la provincia admiten a la vez; la capacidad compartida en una zona de REE se cuenta una sola vez")}</span>'
     )
 
 
@@ -462,7 +469,7 @@ def _nodes_legend_html(nodes: pd.DataFrame) -> str:
         f"{rows}"
         '<div class="view-overview" style="margin-top:8px;">'
         f'<b>{tr("Province shading", "Color de la provincia")}</b>'
-        f'<div style="color:#6b6b68;">{tr("Capacity its nodes open to storage requests (sum)", "Capacidad que sus nudos abren a solicitudes de almacenamiento (suma)")}</div>'
+        f'<div style="color:#6b6b68;">{tr("Capacity its nodes open to storage requests (shared zones counted once)", "Capacidad que sus nudos abren a solicitudes de almacenamiento (zonas compartidas contadas una vez)")}</div>'
         f"{shades}"
         f'<div style="margin-top:6px;color:#6b6b68;">{tr("Click a province to see its nodes.", "Haz clic en una provincia para ver sus nudos.")}</div>'
         "</div></div>"

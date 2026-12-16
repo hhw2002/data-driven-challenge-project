@@ -36,12 +36,21 @@ capacity map. A node CNMC does not locate borrows the point of another node of
 the same substation (the other half of a "binudo", e.g. SAN MIGUEL DE SALINAS
 (SAN MIGUEL DE SALINAS B) 220), flagged in coordenadas_prestadas_de.
 
-Writes data/grid/clean/ree_nudos_peninsula.csv.
+Several nodes can share one capacity under a criterion: REE lists these "zones"
+(binudos for short-circuit, static zones, dynamic zones) in the workbook's Zonas
+sheet. Each node's margin is already capped at its zone's margin, so adding up
+the margins of nodes in one zone counts the shared capacity more than once. The
+node table records each node's zones (a node can be in several static zones), and
+a zone table holds each zone's margin, so totals over many nodes can respect the
+shared limits (scripts/zonal_capacity.py).
+
+Writes data/grid/clean/ree_nudos_peninsula.csv and ree_zonas_peninsula.csv.
 """
 import json
 from pathlib import Path
 
 import numpy as np
+import openpyxl
 import pandas as pd
 
 from filter_ree_transporte import FILES as REE_FILES
@@ -50,6 +59,7 @@ from filter_ree_transporte import NODE_COL, read_sheet
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CNMC_RAW = PROJECT_DIR / "data" / "grid" / "raw" / "cnmc_mapas_capacidad" / "generacion_transporte.geojson"
 OUT_PATH = PROJECT_DIR / "data" / "grid" / "clean" / "ree_nudos_peninsula.csv"
+ZONES_OUT_PATH = PROJECT_DIR / "data" / "grid" / "clean" / "ree_zonas_peninsula.csv"
 
 EXCLUDED_REGIONS = ["Canarias", "Islas Baleares", "Ceuta", "Melilla"]
 
@@ -58,6 +68,16 @@ CRITERIA = {
     "static": "CRITERIO ESTÁTICO ALMACENAMIENTO | Margen no ocupado",
     "dynamic": "CRITERIO DINÁMICO | Margen no ocupado",
 }
+# the zone(s) each node shares capacity with, per criterion (comma-separated in REE's file)
+ZONE_COLUMNS = {
+    "wscr": "CRITERIO DE POTENCIA DE CORTOCIRCUITO (WSCR) | Binudos",
+    "static": "CRITERIO ESTÁTICO ALMACENAMIENTO | Zona con capacidad compartida a la que pertenece el nudo",
+    "dynamic": "CRITERIO DINÁMICO | Zona con capacidad compartida a la que pertenece el nudo",
+}
+# Zonas sheet: criterion label -> (our key, capacity column, margin column), 0-based.
+# Static zones list generation and storage separately; storage (ALM) is used.
+ZONE_SHEET = {"WSCR": ("wscr", 3, 4), "Estático": ("static", 4, 6), "Dinámico": ("dynamic", 3, 4)}
+NO_ZONE = {"", "N/A", "NA", "nan", "None"}
 REE_TOTAL = "MARGEN DE CAPACIDAD DE ACCESO TOTAL | Almacenamiento | MPE [MW]"
 _AVAILABLE = "CAPACIDAD DE ACCESO DISPONIBLE PARA SOLICITUDES A LA RED DE TRANSPORTE Y ACEPTABILIDADES | Almacenamiento | "
 ADMIN_RDT = _AVAILABLE + "MPE RdT [MW]"
@@ -131,6 +151,28 @@ def subcategory(row) -> str:
     return "4"
 
 
+def node_zones(value) -> str:
+    """REE's comma-separated zone ids as "; "-joined text ("" for none)."""
+    ids = [z.strip() for z in str(value).split(",") if z.strip() not in NO_ZONE]
+    return "; ".join(ids)
+
+
+def load_zones() -> pd.DataFrame:
+    """Every zone in the Zonas sheet with its margin (storage figures for static zones)."""
+    ws = openpyxl.load_workbook(REE_FILES["generacion"], data_only=True, read_only=True)["Zonas"]
+    rows = []
+    for r in ws.iter_rows(values_only=True):
+        if not r or r[0] not in ZONE_SHEET:
+            continue
+        key, cap_i, margin_i = ZONE_SHEET[r[0]]
+        rows.append({"criterio": key, "zona": str(r[1]).strip(), "nudos_ree": r[2],
+                     "capacidad_zonal_mw": r[cap_i], "margen_zonal_mw": r[margin_i]})
+    zones = pd.DataFrame(rows)
+    zones[["capacidad_zonal_mw", "margen_zonal_mw"]] = zones[["capacidad_zonal_mw", "margen_zonal_mw"]].apply(
+        pd.to_numeric, errors="coerce")
+    return zones
+
+
 def borrow_coordinates(out: pd.DataFrame) -> pd.DataFrame:
     """Give a node CNMC does not locate the point of another node of its substation."""
     out["coordenadas_prestadas_de"] = ""
@@ -158,6 +200,8 @@ def main() -> None:
     })
     for key, col in CRITERIA.items():
         out[f"margin_{key}_mw"] = ree[col].to_numpy()
+    for key, col in ZONE_COLUMNS.items():
+        out[f"zones_{key}"] = ree[col].map(node_zones).to_numpy()
     margins = out[[f"margin_{k}_mw" for k in CRITERIA]]
     out["physical_margin_mw"] = margins.min(axis=1)
     out["binding_criteria"] = margins.apply(
@@ -186,6 +230,14 @@ def main() -> None:
     out = out.merge(pts.rename(columns={NODE_COL: "nudo"}), on="nudo", how="left")
     out = borrow_coordinates(out)
     out.to_csv(OUT_PATH, index=False)
+
+    zones = load_zones()
+    used = {(k, z) for k in ZONE_COLUMNS for v in out[f"zones_{k}"] for z in v.split("; ") if z}
+    zones = zones[[(k, z) in used for k, z in zip(zones["criterio"], zones["zona"])]]
+    missing = used - set(zip(zones["criterio"], zones["zona"]))
+    zones.to_csv(ZONES_OUT_PATH, index=False)
+    print(f"{len(zones)} zones used by mainland nodes -> {ZONES_OUT_PATH}"
+          + (f"; not in the Zonas sheet: {sorted(missing)}" if missing else ""))
 
     print(f"{len(out)} mainland REE nodes -> {OUT_PATH}")
     print(out.groupby(["categoria", "subcategoria"]).size().to_string())
