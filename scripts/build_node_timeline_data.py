@@ -3,12 +3,11 @@
 Inputs : data/grid/clean/ree_generacion_catalunya_history.csv  (parse_ree_generacion_history.py)
          data/grid/clean/ree_demanda_catalunya_history.csv     (optional, parse_ree_demanda_history.py)
          data/grid/clean/miteco_concurso_nodes_catalunya.csv   (parse_miteco_tender_resolutions.py)
-         node coordinates: CSV with ree_node, lat, lon (argument 1)
+         data/grid/clean/ree_nudos_peninsula.csv                (node coordinates, build_ree_nodes.py)
 Outputs: presentations/node_timeline/data.json   per-node series + monthly summary + outline
          presentations/node_timeline/*.png       charts for the slides
 """
 import json
-import sys
 from pathlib import Path
 
 import geopandas as gpd
@@ -46,7 +45,7 @@ def mark_method_change(ax):
                 textcoords="offset points", va="top", fontsize=10, color="#62625e")
 
 
-def main(coords_csv):
+def main():
     OUT.mkdir(parents=True, exist_ok=True)
     h = pd.read_csv(CLEAN / "ree_generacion_catalunya_history.csv")
     h["status"] = h.apply(status, axis=1)
@@ -54,7 +53,7 @@ def main(coords_csv):
     dem = pd.read_csv(dem_path) if dem_path.exists() else None
     res = pd.read_csv(CLEAN / "miteco_concurso_nodes_catalunya.csv")
     res = res[res.kind == "acuerda_concurso"].sort_values("signed").drop_duplicates("node")
-    xy = pd.read_csv(coords_csv)[["ree_node", "lat", "lon"]].rename(columns={"ree_node": "node"})
+    xy = pd.read_csv(CLEAN / "ree_nudos_peninsula.csv")[["nudo", "lat", "lon"]].rename(columns={"nudo": "node"})
     months = sorted(h.date.unique())
 
     summary = (h.groupby("date").agg(open=("status", lambda s: (s == "open").sum()),
@@ -170,4 +169,4 @@ def main(coords_csv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()
