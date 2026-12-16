@@ -27,6 +27,15 @@ All map text exists in English and Spanish: every label is written twice, as
 which one is visible (#es in the URL opens the Spanish version). Numbers and layout
 are the same in both.
 
+Layout: the map fills the left two thirds of the page; the right third is a side
+panel. With no province selected it explains how to use the map; with a province
+selected it shows the province summary (and the way back to all of Spain); clicking a
+node adds that node's detail and, for Catalan nodes, its month-by-month history from
+REE's access-capacity files (Dec 2023 - Sep 2026, data/grid/clean/ree_generacion_catalunya_history.csv
+from parse_ree_generacion_history.py), with the date of the SEE resolution that
+reserved it for a tender (miteco_concurso_nodes_catalunya.csv). Hover tooltips and
+click popups on the map are unchanged.
+
 The BESS heat-map layers (data/gis/clean/heatmap/, Catalunya only) are hidden for now
 (SHOW_HEATMAP = False) until national geographic inputs are chosen; the code to draw
 them is kept.
@@ -42,6 +51,7 @@ import pandas as pd
 from branca.element import MacroElement
 from jinja2 import Template
 
+from build_node_timeline_data import status as history_status
 from zonal_capacity import max_simultaneous
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -53,6 +63,8 @@ NODES_PATH = CLEAN_DIR / "ree_nudos_peninsula.csv"
 ZONES_PATH = CLEAN_DIR / "ree_zonas_peninsula.csv"
 HEATMAP_BOUNDARY = GIS_CLEAN_DIR / "boundary_catalunya.geojson"
 PROVINCES_PATH = GIS_CLEAN_DIR / "boundary_provincias_peninsula.geojson"
+HISTORY_PATH = CLEAN_DIR / "ree_generacion_catalunya_history.csv"
+RESOLUTIONS_PATH = CLEAN_DIR / "miteco_concurso_nodes_catalunya.csv"
 # initial view: mainland Spain, (south, west), (north, east)
 SPAIN_BOUNDS = [[35.8, -9.6], [43.9, 3.5]]
 # province shading: capacity the province's nodes open to storage requests (admin_max_mw),
@@ -284,6 +296,43 @@ def province_badge_html(p) -> str:
     )
 
 
+def _round_or_none(v):
+    return None if pd.isna(v) else round(float(v))
+
+
+def load_history() -> tuple[dict, list]:
+    """Per node, its status and storage capacity open to requests in every REE file we have.
+
+    Returns ({node: {m, st, mw, ga, pa, res}}, every month from the first to the last file).
+    Storage granted/pending (ga/pa) only exists from the Dec 2024 data on (REE layout B and
+    the 2026 xlsx); earlier months carry None. Empty if the history has not been built.
+    """
+    if not HISTORY_PATH.exists():
+        return {}, []
+    h = pd.read_csv(HISTORY_PATH).sort_values("date")
+    h["status"] = h.apply(history_status, axis=1)
+    res = pd.DataFrame(columns=["node", "signed", "resolution"])
+    if RESOLUTIONS_PATH.exists():
+        res = pd.read_csv(RESOLUTIONS_PATH)
+        res = res[res["kind"] == "acuerda_concurso"].sort_values("signed").drop_duplicates("node")
+    has_storage = h["layout"] != "A"
+    hist = {}
+    for node, g in h.groupby("node"):
+        rec = {
+            "m": g["date"].tolist(),
+            "st": g["status"].tolist(),
+            "mw": [_round_or_none(v) for v in g["avail_alm_mpe_rdt"]],
+            "ga": [_round_or_none(v) if b else None for v, b in zip(g["granted_alm"], has_storage[g.index])],
+            "pa": [_round_or_none(v) if b else None for v, b in zip(g["pending_alm"], has_storage[g.index])],
+        }
+        r = res[res["node"] == node]
+        if len(r):
+            rec["res"] = {"signed": r["signed"].iloc[0], "file": r["resolution"].iloc[0]}
+        hist[node] = rec
+    months = pd.period_range(h["date"].min(), h["date"].max(), freq="M").astype(str).tolist()
+    return hist, months
+
+
 class ProvinceDrilldown(MacroElement):
     """Leaflet code for the two-level map: province overview, click to see that province's nodes."""
     _template = Template("""
@@ -342,9 +391,115 @@ class ProvinceDrilldown(MacroElement):
                                       fillColor:D.colour[n.c], fillOpacity:0.95})
         .bindTooltip(n.tip, {maxWidth:420})
         .bindPopup(n.pop, {maxWidth:320})
+        .on('click', function(){ showNode(n); })
         .addTo(GROUPS[n.c]);
     });
     return counts;
+  }
+
+  // ---- side panel: node detail and history ----
+  var ST = {
+    open:     ['#1a9e77', 'Open to storage requests', 'Disponible para almacenamiento'],
+    tender:   ['#e6a100', 'Reserved for a tender', 'Reservado para concurso'],
+    possible: ['#efc24a', 'Tender proposed (posible concurso)', 'Posible concurso'],
+    zonal:    ['#b98a1c', 'Zonal margin reserved', 'Margen zonal reservado'],
+    no_bay:   ['#3a6fd8', 'No connection bay', 'Sin posibilidad de conexión'],
+    full:     ['#8a8a86', 'Used up, no reason given', 'Agotado, sin motivo indicado']
+  };
+  var MON_EN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  var MON_ES = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+  function tr(en, es){ return '<span class="lang-en">'+en+'</span><span class="lang-es">'+es+'</span>'; }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function mlab(m){ var y=m.slice(0,4), k=+m.slice(5,7)-1; return tr(MON_EN[k]+' '+y, MON_ES[k]+' '+y); }
+  function mwTxt(v){ return v === null ? '–' : v.toLocaleString('en-US') + ' MW'; }
+  function stTxt(s){ return tr(ST[s][1], ST[s][2]); }
+  function sw(c){ return '<span class="sw" style="background:'+c+'"></span>'; }
+
+  function historyChart(h){
+    var M = D.months, W = 420, H = 190, L = 40, R = 8, T = 14, B = 46;
+    var pw = W-L-R, ph = H-T-B, step = pw/M.length, bw = Math.max(3, step*0.72);
+    var max = Math.max.apply(null, h.mw.map(function(v){ return v || 0; }).concat([1]));
+    var idx = {}; h.m.forEach(function(m, i){ idx[m] = i; });
+    var svg = '<svg viewBox="0 0 '+W+' '+H+'" class="hist-svg" role="img" aria-label="Monthly history">';
+    M.forEach(function(m, j){
+      var x = L + j*step;
+      if (!(m in idx)) { svg += '<rect x="'+x+'" y="'+T+'" width="'+step+'" height="'+(ph+18)+'" fill="#f1f1ef"/>'; return; }
+      var i = idx[m], v = h.mw[i] || 0, bh = v/max*ph, s = h.st[i];
+      if (v > 0) svg += '<rect x="'+(x+(step-bw)/2)+'" y="'+(T+ph-bh)+'" width="'+bw+'" height="'+bh+'" fill="'+ST.open[0]+'"><title>'+m+': '+v+' MW</title></rect>';
+      svg += '<rect x="'+(x+(step-bw)/2)+'" y="'+(T+ph+6)+'" width="'+bw+'" height="10" fill="'+ST[s][0]+'"><title>'+m+': '+ST[s][1]+'</title></rect>';
+    });
+    svg += '<line x1="'+L+'" x2="'+(W-R)+'" y1="'+(T+ph)+'" y2="'+(T+ph)+'" stroke="#9a9a96"/>';
+    svg += '<text x="'+(L-4)+'" y="'+(T+8)+'" text-anchor="end" class="ax">'+max.toLocaleString('en-US')+'</text>';
+    svg += '<text x="'+(L-4)+'" y="'+(T+ph)+'" text-anchor="end" class="ax">0</text>';
+    svg += '<text x="'+(L-4)+'" y="'+(T+22)+'" text-anchor="end" class="ax">MW</text>';
+    M.forEach(function(m, j){
+      if (j === 0 || j === M.length-1 || (m.slice(5) === '01' && j >= 4 && j <= M.length-5)) {
+        var lab = MON_EN[+m.slice(5,7)-1]+' '+m.slice(2,4);
+        var anchor = j === 0 ? 'start' : (j === M.length-1 ? 'end' : 'middle');
+        var x = j === 0 ? L : (j === M.length-1 ? W-R : L+(j+0.5)*step);
+        svg += '<text x="'+x+'" y="'+(H-14)+'" text-anchor="'+anchor+'" class="ax">'+lab+'</text>';
+      }
+    });
+    if (h.res) {
+      var d = h.res.signed, j = M.indexOf(d.slice(0,7));
+      if (j >= 0) {
+        var x = L + (j + (+d.slice(8,10)-1)/30)*step;
+        svg += '<line x1="'+x+'" x2="'+x+'" y1="'+T+'" y2="'+(T+ph+18)+'" stroke="#d62d20" stroke-dasharray="3,3" stroke-width="1.5"/>';
+        svg += '<text x="'+(x+3)+'" y="'+(T+8)+'" class="ax" fill="#d62d20">SEE</text>';
+      }
+    }
+    return svg + '</svg>';
+  }
+
+  function historyEvents(h){
+    var ev = [], prev = null;
+    h.m.forEach(function(m, i){
+      var s = h.st[i];
+      if (s !== prev) ev.push({d: m+'-00', html: '<b>'+mlab(m)+'</b> · '+sw(ST[s][0])+stTxt(s)+(s === 'open' ? ' · '+mwTxt(h.mw[i]) : '')});
+      prev = s;
+    });
+    if (h.res) {
+      var before = h.res.signed < h.m[0];
+      ev.push({d: h.res.signed, html: '<b>'+esc(h.res.signed)+'</b> · <span style="color:#d62d20">'
+        + tr('SEE resolution reserves this node for a tender', 'Resolución de la SEE reserva este nudo para concurso')
+        + '</span>' + (before ? tr(' (before this history)', ' (antes de este historial)') : '')
+        + '<div class="muted">'+esc(h.res.file)+'</div>'});
+    }
+    ev.sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    return '<ul class="events">' + ev.map(function(e){ return '<li>'+e.html+'</li>'; }).join('') + '</ul>';
+  }
+
+  function showNode(n){
+    var el = document.getElementById('node-panel');
+    var out = '<h3 class="side-h">'+tr('Node detail', 'Detalle del nudo')+'</h3><div class="node-detail">'+n.tip+'<div style="margin-top:6px">'+n.pop+'</div></div>';
+    var h = D.hist[n.n];
+    out += '<h3 class="side-h">'+tr('History', 'Historial')+'</h3>';
+    if (!h) {
+      out += '<p class="muted">'+tr('Monthly history is available for Catalan nodes only so far (REE files Dec 2023 – Sep 2026).',
+                                     'Por ahora el historial mensual solo existe para los nudos de Cataluña (archivos de REE dic 2023 – sep 2026).')+'</p>';
+    } else {
+      var last = h.m.length - 1, k = last;
+      while (k >= 0 && h.ga[k] === null) k--;
+      out += '<div class="muted">'+tr('Bars: storage capacity open to requests (MPE, transmission). Strip: status in each REE file. Shaded: no REE file for that month.',
+                                     'Barras: capacidad disponible para almacenamiento (MPE, transporte). Franja: estado en cada archivo de REE. Sombreado: mes sin archivo de REE.')+'</div>';
+      out += historyChart(h);
+      var used = {}; h.st.forEach(function(s){ used[s] = 1; });
+      out += '<div class="hist-legend">' + Object.keys(ST).filter(function(s){ return used[s]; })
+               .map(function(s){ return '<span>'+sw(ST[s][0])+stTxt(s)+'</span>'; }).join('') + '</div>';
+      out += historyEvents(h);
+      if (k >= 0) out += '<p>'+tr('Storage access requests at this node', 'Solicitudes de acceso de almacenamiento en este nudo')
+                       + ' ('+mlab(h.m[k])+'): <b>'+mwTxt(h.ga[k])+'</b> '+tr('granted', 'otorgadas')
+                       + ' · <b>'+mwTxt(h.pa[k])+'</b> '+tr('pending', 'en curso')+'</p>';
+      out += '<p class="muted">'+tr('Before the Dec 2024 data REE did not list storage separately; generation values are shown for those months.',
+                                     'Antes de los datos de dic 2024 REE no separaba el almacenamiento; para esos meses se muestran los valores de generación.')+'</p>';
+    }
+    el.innerHTML = out;
+    el.style.display = 'block';
+    document.getElementById('side').scrollTop = document.getElementById('prov-panel').offsetHeight;
+  }
+
+  function clearNode(){
+    var el = document.getElementById('node-panel'); el.innerHTML = ''; el.style.display = 'none';
   }
 
   function setCounts(counts){
@@ -364,6 +519,8 @@ class ProvinceDrilldown(MacroElement):
     setCounts(drawNodes(code));
     document.getElementById('prov-panel-body').innerHTML = D.prov[code].tip;
     document.getElementById('prov-panel').style.display = 'block';
+    document.getElementById('side-intro').style.display = 'none';
+    clearNode();
     document.body.classList.add('province-view');
     map.fitBounds(layer.getBounds(), {padding:[30, 30]});
   }
@@ -377,6 +534,8 @@ class ProvinceDrilldown(MacroElement):
     badges.forEach(function(b){ b.addTo(map); });
     setCounts(D.total);
     document.getElementById('prov-panel').style.display = 'none';
+    document.getElementById('side-intro').style.display = 'block';
+    clearNode();
     document.body.classList.remove('province-view');
     map.fitBounds(SPAIN);
   }
@@ -400,6 +559,9 @@ class ProvinceDrilldown(MacroElement):
 def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
     """Empty category layers (they drive the layer control) filled by the province view."""
     nodes, prov = load_nodes_and_provinces()
+    hist, months = load_history()
+    missing = sorted(set(hist) - set(nodes["nudo"]))
+    print(f"history: {len(hist)} nodes, {len(months)} months; not on the map: {missing}")
     groups = {}
     for cat, (label_en, label_es, colour) in CATEGORIES.items():
         fg = folium.FeatureGroup(name=f"{_swatch(colour)}{tr(label_en, label_es)}")
@@ -413,11 +575,13 @@ def add_ree_nodes(m: folium.Map) -> pd.DataFrame:
         "prov": {p["codigo_ine"]: {"tip": province_summary_html(p), "fill": p["fill"]} for _, p in prov.iterrows()},
         "badges": [{"code": p["codigo_ine"], "lat": round(pt.y, 4), "lon": round(pt.x, 4),
                     "html": province_badge_html(p)} for (_, p), pt in zip(prov.iterrows(), rep)],
-        "nodes": [{"p": r["prov_code"], "c": r["categoria"], "lat": round(r["lat"], 5), "lon": round(r["lon"], 5),
+        "nodes": [{"n": r["nudo"], "p": r["prov_code"], "c": r["categoria"], "lat": round(r["lat"], 5), "lon": round(r["lon"], 5),
                    "r": 6 if r["tension_kv"] >= 400 else 4.5, "tip": node_tooltip(r), "pop": node_popup(r)}
                   for _, r in nodes.iterrows()],
         "colour": {cat: colour for cat, (_en, _es, colour) in CATEGORIES.items()},
         "total": {cat: int((nodes["categoria"] == cat).sum()) for cat in CATEGORIES},
+        "hist": hist,
+        "months": months,
     }
     m.add_child(ProvinceDrilldown(groups, data))
     print(f"{len(prov)} provinces, {int((prov['n_nodes'] > 0).sum())} with nodes")
@@ -430,9 +594,25 @@ DRILL_CSS = (
     "background:#ffffff;border-radius:6px;padding:2px 5px 3px;box-shadow:0 1px 3px rgba(0,0,0,0.35);cursor:pointer;"
     "font:bold 12px/1.1 'Open Sans',Arial,sans-serif;color:#1f1f1e}"
     ".prov-badge-bar{display:flex;gap:1px;width:30px;height:4px;margin-top:2px;border-radius:2px;overflow:hidden}"
-    "#prov-panel{display:none;position:fixed;bottom:24px;right:12px;z-index:1000;background:#ffffff;color:#1f1f1e;"
-    "padding:10px 12px;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.3);"
-    "font:13px/1.35 'Open Sans',Arial,sans-serif;max-width:300px}"
+    # map on the left two thirds, side panel on the right third (stacked on narrow screens)
+    ".folium-map{position:fixed!important;top:0;left:0;bottom:0;width:66.667%!important;height:100%!important}"
+    "#side{position:fixed;top:0;right:0;bottom:0;width:33.333%;overflow-y:auto;box-sizing:border-box;"
+    "background:#ffffff;color:#1f1f1e;border-left:1px solid #d9d9d6;padding:16px 20px 28px;"
+    "font:14px/1.45 'Open Sans',Arial,sans-serif;z-index:1000}"
+    "@media (max-width:820px){.folium-map{width:100%!important;height:58%!important;bottom:auto}"
+    "#side{top:58%;width:100%;border-left:0;border-top:1px solid #d9d9d6}}"
+    "#side .side-title{font-size:17px;font-weight:bold;margin:0 0 6px}"
+    "#side .side-h{font-size:15px;font-weight:bold;margin:16px 0 6px;padding-top:12px;border-top:1px solid #e3e3e0}"
+    "#side .muted{color:#6b6b68;font-size:13px}"
+    "#side .node-detail{font-size:13.5px}"
+    "#side .hist-svg{width:100%;height:auto;display:block;margin:6px 0 2px}"
+    "#side .hist-svg .ax{font:11px 'Open Sans',Arial,sans-serif;fill:#6b6b68}"
+    "#side .hist-legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:#3d3d3a}"
+    "#side .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}"
+    "#side .events{list-style:none;padding:0;margin:10px 0}"
+    "#side .events li{padding:5px 0;border-bottom:1px solid #eeeeec;font-size:13.5px}"
+    "#side p{margin:8px 0}"
+    "#prov-panel{display:none}#node-panel{display:none}"
     "#prov-panel button{border:0;border-radius:4px;background:#1f1f1e;color:#ffffff;padding:5px 10px;"
     "margin-bottom:8px;cursor:pointer;font:bold 12px 'Open Sans',Arial,sans-serif}"
     ".view-province{display:none}body.province-view .view-province{display:block}"
@@ -440,9 +620,17 @@ DRILL_CSS = (
     "</style>"
 )
 PROVINCE_PANEL = (
+    '<div id="side">'
+    '<div id="side-intro">'
+    f'<p class="side-title">{tr("Grid access for battery storage", "Acceso a la red para baterías")}</p>'
+    f'<p>{tr("Click a province to see its REE nodes, then click a node: its detail and, for Catalan nodes, its month-by-month history appear here.", "Haz clic en una provincia para ver sus nudos de REE y luego en un nudo: aquí aparecen su detalle y, para los nudos de Cataluña, su historial mensual.")}</p>'
+    f'<p class="muted">{tr("Hover a province or node on the map for a quick summary.", "Pasa el cursor por una provincia o un nudo para ver un resumen.")}</p>'
+    "</div>"
     '<div id="prov-panel"><button onclick="showSpainOverview()">'
     f'&larr; {tr("All of Spain", "Toda España")}</button>'
     '<div id="prov-panel-body"></div></div>'
+    '<div id="node-panel"></div>'
+    "</div>"
 )
 
 
@@ -479,7 +667,7 @@ def _nodes_legend_html(nodes: pd.DataFrame) -> str:
 def _heatmap_legend_html(meta: dict) -> str:
     stops = ", ".join(matplotlib.colors.to_hex(matplotlib.colormaps["viridis"](v)) for v in (0, 0.25, 0.5, 0.75, 1))
     return (
-        '<div style="position:fixed;bottom:24px;right:12px;z-index:1000;'
+        '<div style="position:fixed;bottom:24px;right:calc(33.333% + 12px);z-index:1000;'
         "background:#ffffff;color:#1f1f1e;padding:10px 12px;border-radius:6px;"
         "box-shadow:0 1px 4px rgba(0,0,0,0.3);font:13px/1.3 'Open Sans',Arial,sans-serif;"
         'max-width:270px;">'
